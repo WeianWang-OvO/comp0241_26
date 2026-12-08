@@ -1,6 +1,9 @@
 """Capture calibration photos from one webcam in a window with buttons (the GUI version of w3_calibration_cap.py).
 
     python w3_calibration_gui.py
+    python w3_calibration_gui.py --scale 1.5    (Linux: everything 1.5 times larger, if the window looks tiny)
+
+On Linux the window follows the screen's scale setting by itself (twice as large at 200 %).
 
 1. Pick the camera, the image size and the board you printed, then press Start.
 2. A photo is saved only when the board is found and has been still for a moment, so it is sharp, and only
@@ -29,7 +32,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, font as tkfont, ttk
 
 import cv2
 import numpy as np
@@ -58,8 +61,8 @@ NEW_POSITION = 1 / 20  # ... and has moved (on average) at least this fraction o
 AUTO_INTERVAL = 1.0  # s: without the still check, Auto save waits at least this long between photos
 KEY_REPEAT_GAP = 0.6  # s: a save key pressed again within this time is a held key repeating, not a new press
 MIN_ESTIMATE = 4  # photos before the running calibration estimate starts
-PREVIEW_WIDTH = 720  # px: width of the live image on screen (smaller on short screens)
-SIDE_WIDTH = 360  # px: width of the board-positions panel and its explanation
+PREVIEW_WIDTH = 720  # px at 100 %: width of the live image on screen (smaller on short screens)
+SIDE_WIDTH = 360  # px at 100 %: width of the board-positions panel and its explanation
 GREEN, ORANGE, RED = '#1a7f37', '#c25e00', '#e30613'
 FAST = cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE + cv2.CALIB_CB_FAST_CHECK
 SUBPIX = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)  # as in w3_calibration.py
@@ -151,6 +154,41 @@ def path_hint(path):
     return ""
 
 
+def screen_scale(root):
+    """How much larger to draw the window on Linux: 2 on a screen set to 200 %, or N with --scale N.
+
+    GNOME and KDE give the screen's scale to programs as Xft.dpi (96 at 100 %), which Tk ignores, so on a
+    high-resolution Linux screen the text and the image come out tiny. macOS and Windows scale Tk windows
+    themselves, so there it is 1.
+    """
+    args = sys.argv[1:]
+    if root.tk.call('tk', 'windowingsystem') != 'x11':
+        if '--scale' in args:
+            print("--scale is for Linux: macOS and Windows scale the window themselves.")
+        return 1.0
+    if '--scale' in args:
+        try:
+            return min(4.0, max(0.5, float(args[args.index('--scale') + 1])))
+        except (IndexError, ValueError):
+            sys.exit("--scale needs a number, e.g. python w3_calibration_gui.py --scale 1.5")
+    try:
+        resources = subprocess.run(['xrdb', '-query'], capture_output=True, text=True, timeout=2).stdout
+        return max(1.0, float(re.search(r'^Xft\.dpi:\s*([\d.]+)', resources, re.M).group(1)) / 96)
+    except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+        return 1.0  # no xrdb, or the desktop sets no Xft.dpi
+
+
+def enlarge_fonts(root, factor):
+    """Make every font factor times larger than on a 96-dpi screen (Linux). Tk's scaling sets the fonts given in
+    points (the labels and big buttons here); the named fonts of the ttk widgets are in pixels, so they are
+    scaled one by one."""
+    root.tk.call('tk', 'scaling', 96 / 72 * factor)  # pixels per point
+    for name in tkfont.names(root):
+        font = tkfont.Font(root=root, name=name, exists=True)
+        size = int(font.cget('size'))  # negative: pixels, positive: points
+        font.configure(size=round(size * factor) if size < 0 else size)  # configuring also applies the new scaling
+
+
 class Camera(threading.Thread):
     """Reads the camera in the background and keeps the newest frame, with the board found in it."""
 
@@ -209,6 +247,12 @@ class App(tk.Tk):
                 self.tk.call('::tk::unsupported::MacWindowStyle', 'appearance', self, 'aqua')
             except tk.TclError:  # Tk older than 8.6.10 has no Dark Mode anyway
                 pass
+        self.zoom = screen_scale(self)  # 2 on a Linux screen set to 200 %
+        if self.zoom != 1:
+            enlarge_fonts(self, self.zoom)
+        fit = min(1.0, (self.winfo_screenwidth() - 40) / ((PREVIEW_WIDTH + SIDE_WIDTH) * self.zoom))
+        self.preview_width = round(PREVIEW_WIDTH * self.zoom * fit)
+        self.side_width = round(SIDE_WIDTH * self.zoom * fit)
         self.title("Calibration capture")
         self.camera = None  # the running Camera
         self.shown = -1  # number of the frame on screen; -1: check the next frame against the folder
@@ -296,7 +340,7 @@ class App(tk.Tk):
             row=2, column=7, sticky='w', **pad)
 
         # The rows under the image are packed first, from the bottom up: a short screen cuts the image, not them
-        wrap = PREVIEW_WIDTH + SIDE_WIDTH
+        wrap = self.preview_width + self.side_width
         self.message = tk.Label(self, anchor='w', justify='left', padx=10, pady=4, fg='#555', font=('Helvetica', 12),
                                 wraplength=wrap)
         self.message.pack(side='bottom', fill='x')
@@ -313,7 +357,7 @@ class App(tk.Tk):
         self.counter = tk.Label(bottom, font=('Helvetica', 16, 'bold'))
         self.counter.pack(side='left', padx=16)
 
-        self.photo = tk.PhotoImage(width=PREVIEW_WIDTH + SIDE_WIDTH, height=PREVIEW_WIDTH * 3 // 4)  # blank until Start
+        self.photo = tk.PhotoImage(width=wrap, height=self.preview_width * 3 // 4)  # blank until Start
         self.preview = tk.Label(self, image=self.photo, bg='black', highlightthickness=5, highlightbackground='black')
         self.preview.pack(side='top', padx=8)
         self.preview.bind('<Button-1>', lambda e: self.focus_set())  # back to the keys after typing in a field
@@ -817,26 +861,28 @@ class App(tk.Tk):
         cv2.putText(view, label, (int(12 * scale), int(32 * scale)), cv2.FONT_HERSHEY_SIMPLEX, 0.9 * scale,
                     (255, 255, 255), max(1, round(2 * scale)), cv2.LINE_AA)
 
-        live_w = PREVIEW_WIDTH
+        live_w = self.preview_width
         live_h = int(round(h * live_w / w))
         if live_h > self.max_live_h:  # short screen: a smaller live image
             live_h = self.max_live_h
             live_w = int(round(w * live_h / h))
         live = cv2.resize(view, (live_w, live_h), interpolation=cv2.INTER_AREA)
-        panel = cv2.resize(self.positions_panel((w, h), found), (SIDE_WIDTH, int(round(h * SIDE_WIDTH / w))),
+        side, z = self.side_width, self.zoom
+        panel = cv2.resize(self.positions_panel((w, h), found), (side, int(round(h * side / w))),
                            interpolation=cv2.INTER_AREA)
         lines = ("Red: no saved photo covers it yet.", "Green: the saved photos (brighter",
                  "where they overlap). White: the board", "now. Move the board into the red,",
                  "especially the corners.")
-        height = max(live_h, panel.shape[0] + 52 + 22 * len(lines))
-        both = np.zeros((height, live_w + SIDE_WIDTH, 3), np.uint8)
+        height = max(live_h, panel.shape[0] + round((52 + 22 * len(lines)) * z))
+        both = np.zeros((height, live_w + side, 3), np.uint8)
         both[:live_h, :live_w] = live
         both[:panel.shape[0], live_w:] = panel
-        cv2.putText(both, "Board positions", (live_w + 10, panel.shape[0] + 26), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                    (255, 255, 255), 1, cv2.LINE_AA)
+        x, y, thick = live_w + round(10 * z), panel.shape[0], max(1, round(z))
+        cv2.putText(both, "Board positions", (x, y + round(26 * z)), cv2.FONT_HERSHEY_SIMPLEX, 0.6 * z,
+                    (255, 255, 255), thick, cv2.LINE_AA)
         for i, line in enumerate(lines):
-            cv2.putText(both, line, (live_w + 10, panel.shape[0] + 52 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                        (190, 190, 190), 1, cv2.LINE_AA)
+            cv2.putText(both, line, (x, y + round((52 + 22 * i) * z)), cv2.FONT_HERSHEY_SIMPLEX, 0.5 * z,
+                        (190, 190, 190), thick, cv2.LINE_AA)
         ppm = b'P6 %d %d 255 ' % (both.shape[1], both.shape[0]) + cv2.cvtColor(both, cv2.COLOR_BGR2RGB).tobytes()
         self.photo = tk.PhotoImage(data=ppm, format='PPM')  # keep a reference, or Tk drops the image
         self.preview.configure(image=self.photo, width=both.shape[1], height=both.shape[0])

@@ -1,6 +1,9 @@
 """Capture image pairs from two USB webcams in a window with buttons (the GUI version of stereo_cap.py).
 
     python stereo_capture_gui.py
+    python stereo_capture_gui.py --scale 1.5    (Linux: everything 1.5 times larger, if the window looks tiny)
+
+On Linux the window follows the screen's scale setting by itself (twice as large at 200 %).
 
 1. Pick the left and the right camera (Scan finds the cameras that work), the image size, then press Start.
    Then check which camera is which: stand behind the cameras and hold your hand in front of the LEFT one. If the
@@ -24,7 +27,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, font as tkfont, ttk
 
 import cv2
 import numpy as np
@@ -44,7 +47,7 @@ STILL_TIME = 0.7  # s: Auto saves once the board has been still this long ...
 NEW_POSITION = 25.0  # px: ... and has moved at least this far (on average) since the last saved pair
 AUTO_INTERVAL = 1.0  # s: without the still check, Auto save waits at least this long between pairs
 KEY_REPEAT_GAP = 0.6  # s: a save key pressed again within this time is a held key repeating, not a new press
-PREVIEW_WIDTH = 1100  # px: width of the side-by-side preview on screen
+PREVIEW_WIDTH = 1100  # px at 100 %: width of the side-by-side preview on screen
 GREEN, ORANGE, RED = '#1a7f37', '#c25e00', '#e30613'
 
 
@@ -142,6 +145,41 @@ class CameraPair(threading.Thread):
         self.join(timeout=3)
 
 
+def screen_scale(root):
+    """How much larger to draw the window on Linux: 2 on a screen set to 200 %, or N with --scale N.
+
+    GNOME and KDE give the screen's scale to programs as Xft.dpi (96 at 100 %), which Tk ignores, so on a
+    high-resolution Linux screen the text and the image come out tiny. macOS and Windows scale Tk windows
+    themselves, so there it is 1.
+    """
+    args = sys.argv[1:]
+    if root.tk.call('tk', 'windowingsystem') != 'x11':
+        if '--scale' in args:
+            print("--scale is for Linux: macOS and Windows scale the window themselves.")
+        return 1.0
+    if '--scale' in args:
+        try:
+            return min(4.0, max(0.5, float(args[args.index('--scale') + 1])))
+        except (IndexError, ValueError):
+            sys.exit("--scale needs a number, e.g. python stereo_capture_gui.py --scale 1.5")
+    try:
+        resources = subprocess.run(['xrdb', '-query'], capture_output=True, text=True, timeout=2).stdout
+        return max(1.0, float(re.search(r'^Xft\.dpi:\s*([\d.]+)', resources, re.M).group(1)) / 96)
+    except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+        return 1.0  # no xrdb, or the desktop sets no Xft.dpi
+
+
+def enlarge_fonts(root, factor):
+    """Make every font factor times larger than on a 96-dpi screen (Linux). Tk's scaling sets the fonts given in
+    points (the labels and big buttons here); the named fonts of the ttk widgets are in pixels, so they are
+    scaled one by one."""
+    root.tk.call('tk', 'scaling', 96 / 72 * factor)  # pixels per point
+    for name in tkfont.names(root):
+        font = tkfont.Font(root=root, name=name, exists=True)
+        size = int(font.cget('size'))  # negative: pixels, positive: points
+        font.configure(size=round(size * factor) if size < 0 else size)  # configuring also applies the new scaling
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -150,6 +188,10 @@ class App(tk.Tk):
                 self.tk.call('::tk::unsupported::MacWindowStyle', 'appearance', self, 'aqua')
             except tk.TclError:  # Tk older than 8.6.10 has no Dark Mode anyway
                 pass
+        self.zoom = screen_scale(self)  # 2 on a Linux screen set to 200 %
+        if self.zoom != 1:
+            enlarge_fonts(self, self.zoom)
+        self.preview_width = min(round(PREVIEW_WIDTH * self.zoom), self.winfo_screenwidth() - 40)
         self.title("Stereo capture")
         self.pair = None  # the running CameraPair
         self.shown = -1  # number of the frame on screen
@@ -231,7 +273,8 @@ class App(tk.Tk):
                         variable=self.need_still, command=self.auto_changed, takefocus=0).grid(
             row=3, column=0, columnspan=6, sticky='w', **pad)
 
-        self.photo = tk.PhotoImage(width=PREVIEW_WIDTH, height=PREVIEW_WIDTH * 3 // 8)  # blank until the cameras run
+        w = self.preview_width
+        self.photo = tk.PhotoImage(width=w, height=w * 3 // 8)  # blank until the cameras run
         self.preview = tk.Label(self, image=self.photo, bg='black', highlightthickness=5, highlightbackground='black')
         self.preview.pack(padx=8)
         self.preview.bind('<Button-1>', lambda e: self.focus_set())  # back to the keys after typing in a field
@@ -677,11 +720,12 @@ class App(tk.Tk):
             cv2.putText(view, label, (int(12 * scale), int(34 * scale)), cv2.FONT_HERSHEY_SIMPLEX, 1.0 * scale,
                         (255, 255, 255), max(1, round(2 * scale)), cv2.LINE_AA)
         both = np.hstack(views)
-        h = int(round(both.shape[0] * PREVIEW_WIDTH / both.shape[1]))
-        small = cv2.resize(both, (PREVIEW_WIDTH, h), interpolation=cv2.INTER_AREA)
-        ppm = b'P6 %d %d 255 ' % (PREVIEW_WIDTH, h) + cv2.cvtColor(small, cv2.COLOR_BGR2RGB).tobytes()
+        w = self.preview_width
+        h = int(round(both.shape[0] * w / both.shape[1]))
+        small = cv2.resize(both, (w, h), interpolation=cv2.INTER_AREA)
+        ppm = b'P6 %d %d 255 ' % (w, h) + cv2.cvtColor(small, cv2.COLOR_BGR2RGB).tobytes()
         self.photo = tk.PhotoImage(data=ppm, format='PPM')  # keep a reference, or Tk drops the image
-        self.preview.configure(image=self.photo, width=PREVIEW_WIDTH, height=h)
+        self.preview.configure(image=self.photo, width=w, height=h)
 
     def quit_app(self):
         self.stop()
