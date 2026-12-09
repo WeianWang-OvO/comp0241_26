@@ -67,6 +67,11 @@
         <li><a href="#credits"><span class="n">5.4</span>Sources and credits</a></li>
       </ol>
     </li>
+    <li><a class="p" href="#part-6"><span class="n">6</span>Interpret your result</a>
+      <ol>
+        <li><a href="#interpret"><span class="n">6.1</span>How to interpret your result</a></li>
+      </ol>
+    </li>
   </ol>
 </nav>
 
@@ -1220,6 +1225,47 @@ print("stereo RMS (px):", rms, "  baseline (mm):", np.linalg.norm(T))</code></pr
   <li><b>OpenCV <a href="https://docs.opencv.org/4.x/db/d58/group__calib3d__fisheye.html#details" target="_blank" rel="noopener">fisheye camera model</a></b> and the paper it cites: J. Kannala and S. Brandt, “A generic camera model and calibration method for conventional, wide-angle, and fish-eye lenses”, <i>IEEE TPAMI</i> 28:1335–1340, 2006 (section <a class="sref" href="#fisheye">5.2</a>). The fisheye sample photos are rendered for this tutorial.</li>
   <li><b>Licence.</b> OpenCV is open source, released under the <a href="https://github.com/opencv/opencv/blob/4.x/LICENSE" target="_blank" rel="noopener">Apache License 2.0</a>.</li>
 </ul>
+  </div>
+</section>
+
+</section>
+
+<!-- ####################################################### part-6 -->
+<section class="part-s" id="part-6">
+  <div class="p-head"><span class="n">6</span><h2>Interpret your result</h2></div>
+
+<!-- ======================================================= interpret -->
+<section class="s" id="interpret">
+  <div class="s-head"><span class="n">6.1</span><h3>How to interpret your result</h3></div>
+  <div class="s-body">
+    <p>This section brings the earlier sections together, so that you can judge your own calibration in one place. Go through the output of <code>w3_calibration.py</code> from top to bottom, in the order in which the script prints it. For each line, the table says what it means, what a good value looks like, and which section explains it in detail. If you used the ChArUco board, <code>w3_calibration_charuco.py</code> prints the same quantities (<a class="sref" href="#run-b">option B in section 3.3</a>).</p>
+    <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>What the script prints</th><th>What it means</th><th>A good result</th><th>Explained in</th></tr></thead>
+      <tbody>
+        <tr><td><code>Chessboard found in 6 of 6 images (640x480)</code></td><td>The number of photos that take part in the calibration, and the image size. The result is valid only at this size, and only for the same camera with the same focus and zoom.</td><td>10 photos or more, ideally the 17 photos of the shot list, and no line that says a photo was skipped.</td><td><a class="sref" href="#shots">2.3</a>, <a class="sref" href="#s16">4.3</a> (Q6, Q8)</td></tr>
+        <tr><td><code>Camera Matrix:</code></td><td>The 3 × 3 matrix K. Its first row is f<sub>x</sub>, 0, c<sub>x</sub> and its second row is 0, f<sub>y</sub>, c<sub>y</sub>. f<sub>x</sub> and f<sub>y</sub> are the focal length measured in pixels. (c<sub>x</sub>, c<sub>y</sub>) is the principal point, where the optical axis meets the image.</td><td>f<sub>x</sub> and f<sub>y</sub> agree to within about 1% (square pixels). The horizontal field of view, 2 arctan(W / 2f<sub>x</sub>), fits your lens: about 60° for a laptop webcam. (c<sub>x</sub>, c<sub>y</sub>) lies near the image centre (W/2, H/2); being tens of pixels off is normal.</td><td><a class="sref" href="#s05">1.5</a>, <a class="sref" href="#s14">4.1</a> (check 1)</td></tr>
+        <tr><td><code>Distortion Coefficients:</code></td><td>Five numbers in the order k<sub>1</sub>, k<sub>2</sub>, p<sub>1</sub>, p<sub>2</sub>, k<sub>3</sub>. k<sub>1</sub> and k<sub>2</sub> describe radial distortion: a negative k<sub>1</sub> means barrel distortion (straight lines bow outwards), a positive k<sub>1</sub> means pincushion distortion (they bow inwards). p<sub>1</sub> and p<sub>2</sub> describe tangential distortion from a slightly tilted lens. k<sub>3</sub> is 0 because the script fixes it.</td><td>p<sub>1</sub> and p<sub>2</sub> are close to 0 (a few thousandths). k<sub>1</sub> and k<sub>2</sub> are not both large with opposite signs, which would be a sign of over-fitting.</td><td><a class="sref" href="#s03">1.3</a>, <a class="sref" href="#s04">1.4</a>, <a class="sref" href="#s14">4.1</a> (check 3)</td></tr>
+        <tr><td><code>RMS re-projection error per image (px):</code></td><td>How well the model fits each photo: the RMS distance between the corners that were detected and the corners that the model predicts.</td><td>All photos have similar values. A photo with a much larger value than the others is usually blurred, or its board was bent: delete it from <code>calibration_images/</code> and run the script again.</td><td><a class="sref" href="#s12">3.4</a>, <a class="sref" href="#bad">2.3</a> (good and bad photos)</td></tr>
+        <tr><td><code>total error:</code></td><td>The number from the OpenCV tutorial. It is not the RMS error: it is at least √28 ≈ 5.3 times smaller.</td><td>Ignore it, and report the RMS error of the next line instead.</td><td><a class="sref" href="#s12">3.4</a></td></tr>
+        <tr><td><code>RMS re-projection error: 0.3540 px</code></td><td>How well the model fits all photos together (<code>ret</code> from <code>calibrateCamera</code>). This is the number to report.</td><td>For a 640 × 480 image: below 0.5 px is good, 0.5–1 px is usable, and above 1 px means that something is wrong.</td><td><a class="sref" href="#s12">3.4</a></td></tr>
+        <tr><td><code>WARNING: the valid region after undistortion is tiny</code></td><td>The distortion model is over-fitted: it bends back before it reaches the corners of the image, usually because no photo reached them.</td><td>The warning does not appear.</td><td><a class="sref" href="#s13">3.5</a>, <a class="sref" href="#s14">4.1</a> (check 3)</td></tr>
+        <tr><td><code>Undistorted image saved as undistorted_example.jpg</code>, and the two windows</td><td>The calibration applied to the first photo that was used.</td><td>Lines that are straight in the scene look straight, also near the edges of the image.</td><td><a class="sref" href="#s13">3.5</a></td></tr>
+        <tr><td><code>calibration_data.npz</code> (saved next to the script, not printed)</td><td>K, the distortion coefficients, the board pose in each photo (<code>rvecs</code>, <code>tvecs</code>), the image size and the RMS error, for your later scripts. The third number of each <code>tvec</code> is the depth of the board's first corner along the camera's viewing axis, in millimetres: roughly how far away the board was.</td><td>The distances match how far away you held the board.</td><td><a class="sref" href="#s11">3.3</a>, <a class="sref" href="#s14">4.1</a> (check 2)</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h4>Example: reading the result for the sample images</h4>
+    <p>For the six sample photos, the script prints f<sub>x</sub> = 552.90 and f<sub>y</sub> = 553.17 px. They differ by only 0.05%, so the pixels are square. With W = 640, the horizontal field of view is 2 arctan(320 / 553) ≈ 60°, which is normal for a laptop webcam. The principal point (362.67, 230.86) is 43 px to the right of the image centre (320, 240) and 9 px above it, which is also normal for a webcam. k<sub>1</sub> = 0.0365 is small and positive: a very slight pincushion distortion, which is why the undistorted photo in <a class="sref" href="#s13">section 3.5</a> looks almost the same as the original. p<sub>1</sub> and p<sub>2</sub> are a few thousandths. The RMS error of 0.354 px is good. Photo 02 stands out with 0.61 px, because its printed sheet is slightly bent (<a class="sref" href="#s12">section 3.4</a>).</p>
+
+    <div class="call">
+      <span class="lab">Three checks together</span>
+      <p>A small RMS error only shows that the model fits <em>your photos</em>. Trust your calibration only when all three of these are true: the RMS error is small (<a class="sref" href="#s12">section 3.4</a>), your photos covered every part of the image, including the corners (<a class="sref" href="#shots">section 2.3</a>), and straight lines look straight in the undistorted image (<a class="sref" href="#s13">section 3.5</a>). If one of them fails, the troubleshooting table in <a class="sref" href="#s15">section 4.2</a> lists the usual causes.</p>
+    </div>
+
+    <h4>What to do next</h4>
+    <p>Keep <code>calibration_data.npz</code> together with your photos. Use it only with the same camera, at the same image size, focus and zoom (questions Q6 and Q8 in <a class="sref" href="#s16">section 4.3</a>). To see the calibration working on live video, try experiment 4 in <a class="sref" href="#s17">section 5.1</a>.</p>
   </div>
 </section>
 
